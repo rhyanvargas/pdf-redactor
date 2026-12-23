@@ -1,0 +1,18 @@
+{
+  "name": "pdf-redactor",
+  "version": "1.0.0",
+  "private": false,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "mupdf": "^1.25.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}

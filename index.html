@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Local Batch PDF PII Redactor</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+  </head>
+  <body class="bg-slate-950 text-slate-100 min-h-screen antialiased p-4 md:p-8">
+    <main class="max-w-3xl mx-auto space-y-6">
+      <!-- Header -->
+      <header class="space-y-2">
+        <div class="inline-flex items-center gap-2 text-xs font-medium px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+          <span>Client-Side WebAssembly • No Server Uploads</span>
+        </div>
+        <h1 class="text-2xl md:text-3xl font-bold tracking-tight">Batch PDF PII Redactor</h1>
+        <p class="text-sm text-slate-400">
+          Removes matched PII characters from PDF content streams and scrubs metadata locally in your browser.
+        </p>
+      </header>
+
+      <!-- Hidden multi-file picker -->
+      <input
+        id="pdf-input"
+        type="file"
+        multiple="multiple"
+        accept=".pdf,application/pdf"
+        class="hidden"
+      />
+
+      <!-- Drop Zone -->
+      <div
+        id="drop-zone"
+        role="button"
+        tabindex="0"
+        class="border-2 border-dashed border-slate-700 hover:border-indigo-500 bg-slate-900/60 rounded-xl p-8 text-center cursor-pointer transition"
+      >
+        <p class="text-base font-semibold text-slate-200">Drop one or multiple PDFs here</p>
+        <p class="text-xs text-slate-400 mt-1">
+          or click to select one or more PDFs (Shift / Cmd / Ctrl-click supported)
+        </p>
+        <button
+          id="select-btn"
+          type="button"
+          class="mt-4 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white transition"
+        >
+          Select PDFs
+        </button>
+      </div>
+
+      <!-- Redaction Rules -->
+      <section class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">Redaction Rules</h2>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" class="pii-toggle accent-indigo-500" value="EMAIL" checked />
+            <span>Emails</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" class="pii-toggle accent-indigo-500" value="SSN" checked />
+            <span>SSNs</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" class="pii-toggle accent-indigo-500" value="PHONE" checked />
+            <span>Phone Numbers</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" class="pii-toggle accent-indigo-500" value="CREDIT_CARD" checked />
+            <span>Credit Cards</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" class="pii-toggle accent-indigo-500" value="IPV4" checked />
+            <span>IPv4 Addresses</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" class="pii-toggle accent-indigo-500" value="DOB" checked />
+            <span>Birth Dates (DOB)</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" class="pii-toggle accent-indigo-500" value="ADDRESS" checked />
+            <span>Addresses</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" class="pii-toggle accent-indigo-500" value="POLICY_NUMBER" checked />
+            <span>Policy Numbers</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" id="scrub-metadata" class="accent-indigo-500" checked />
+            <span>Scrub Metadata</span>
+          </label>
+        </div>
+
+        <div class="pt-2">
+          <label for="custom-terms" class="block text-xs font-medium text-slate-400 mb-1">
+            Custom Words / Names / Addresses (comma-separated)
+          </label>
+          <input
+            id="custom-terms"
+            type="text"
+            placeholder="e.g. Jane Doe, 456 Oak Ave, Account #99412"
+            class="w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+          />
+        </div>
+      </section>
+
+      <!-- File Queue -->
+      <section id="queue-section" class="hidden bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 id="queue-title" class="text-sm font-semibold text-slate-200">Queued PDFs</h2>
+          <div class="flex items-center gap-2">
+            <button id="add-more-btn" type="button" class="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">
+              + Add More PDFs
+            </button>
+            <button id="clear-btn" type="button" class="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-rose-950 text-rose-400">
+              Clear All
+            </button>
+          </div>
+        </div>
+
+        <ul id="queue-list" class="divide-y divide-slate-800 text-sm"></ul>
+
+        <!-- Progress Bar -->
+        <div id="progress-wrap" class="hidden space-y-1">
+          <div class="flex justify-between text-xs text-slate-400">
+            <span id="progress-label">Processing...</span>
+            <span id="progress-pct">0%</span>
+          </div>
+          <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+            <div id="progress-bar" class="h-full bg-indigo-500 transition-all" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3 pt-2">
+          <button
+            id="redact-all-btn"
+            type="button"
+            class="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-sm font-semibold text-white transition"
+          >
+            Redact PDFs
+          </button>
+          <button
+            id="download-all-btn"
+            type="button"
+            class="hidden px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-semibold text-white transition"
+          >
+            Download All Redacted
+          </button>
+        </div>
+      </section>
+
+      <!-- Summary Banner -->
+      <section id="summary-section" class="hidden bg-emerald-950/30 border border-emerald-500/30 rounded-xl p-4 text-sm text-emerald-200"></section>
+
+      <footer class="text-xs text-slate-500 text-center pt-2">
+        Powered by MuPDF.js (AGPLv3). Files remain in local browser memory.
+      </footer>
+    </main>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
