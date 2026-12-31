@@ -12,6 +12,20 @@ function latin1(bytes) {
   return text;
 }
 
+function latin1Hex(text) {
+  let hex = "";
+  for (let i = 0; i < text.length; i++) {
+    hex += (text.charCodeAt(i) & 0xff).toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
+function latin1Bytes(text) {
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i) & 0xff;
+  return bytes;
+}
+
 function quadToRect(q) {
   const xs = [q[0], q[2], q[4], q[6]];
   const ys = [q[1], q[3], q[5], q[7]];
@@ -54,6 +68,8 @@ function stripHiddenData(pdfDoc, scrubMetadata) {
     deleteKey(root, "Metadata");
   }
 
+  deleteKey(root, "OpenAction");
+  deleteKey(root, "AA");
   deleteKey(root, "Outlines");
   deleteKey(root, "Names");
   deleteKey(root, "AF");
@@ -70,6 +86,7 @@ function stripHiddenData(pdfDoc, scrubMetadata) {
   for (let i = 0; i < pageCount; i++) {
     const page = pdfDoc.loadPage(i);
     const pageObject = page.getObject();
+    deleteKey(pageObject, "AA");
     deleteKey(pageObject, "Annots");
     deleteKey(pageObject, "Metadata");
     deleteKey(pageObject, "PieceInfo");
@@ -83,10 +100,17 @@ function stripActualText(pdfDoc, targets) {
   if (lowered.length === 0) return;
 
   const rewrite = (text) =>
-    text.replace(/\/ActualText\s*\((?:\\.|[^\\)])*\)/g, (match) => {
-      const value = match.toLowerCase();
-      return lowered.some((target) => value.includes(target)) ? "/ActualText()" : match;
-    });
+    text
+      .replace(/\/ActualText\s*\((?:\\.|[^\\)])*\)/g, (match) => {
+        const value = match.toLowerCase();
+        return lowered.some((target) => value.includes(target)) ? "/ActualText()" : match;
+      })
+      .replace(/\/ActualText\s*<([0-9A-Fa-f]+)>/g, (match, hex) => {
+        const value = hex.toLowerCase();
+        return lowered.some((target) => value.includes(latin1Hex(target)))
+          ? "/ActualText()"
+          : match;
+      });
 
   const pageCount = pdfDoc.countPages();
   for (let i = 0; i < pageCount; i++) {
@@ -102,7 +126,7 @@ function stripActualText(pdfDoc, targets) {
       if (!stream.isStream()) continue;
       const original = latin1(stream.readStream().asUint8Array());
       const updated = rewrite(original);
-      if (updated !== original) stream.writeStream(updated);
+      if (updated !== original) stream.writeStream(latin1Bytes(updated));
     }
     page.destroy();
   }
@@ -193,43 +217,60 @@ export function redactPdfBytes(arrayBuffer, options = {}) {
     }
     if (targets.size === 0) continue;
 
-    const page = pdfDoc.loadPage(i);
-    let pageHasRedactions = false;
-    for (const [text, label] of targets) {
-      const quads = extractQuads(page.search(text, "ignore-case"));
-      for (const quad of quads) {
-        const annot = page.createAnnotation("Redact");
-        annot.setRect(quadToRect(quad));
-        annot.setColor([0, 0, 0]);
-        annot.update();
-        counts[label] = (counts[label] || 0) + 1;
-        totalRedactions++;
-        pageHasRedactions = true;
+    for (let pass = 0; pass < 20; pass++) {
+      const page = pdfDoc.loadPage(i);
+      let pageHasRedactions = false;
+      for (const [text, label] of targets) {
+        const quads = extractQuads(page.search(text, "ignore-case"));
+        for (const quad of quads) {
+          const annot = page.createAnnotation("Redact");
+          annot.setRect(quadToRect(quad));
+          annot.setColor([0, 0, 0]);
+          annot.update();
+          counts[label] = (counts[label] || 0) + 1;
+          totalRedactions++;
+          pageHasRedactions = true;
+        }
       }
-    }
-    if (pageHasRedactions) {
+      if (!pageHasRedactions) {
+        page.destroy();
+        break;
+      }
       page.applyRedactions(
         true,
         mupdf.PDFPage.REDACT_IMAGE_PIXELS,
         mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED,
         mupdf.PDFPage.REDACT_TEXT_REMOVE
       );
+      page.destroy();
+      stripActualText(pdfDoc, [...targets.keys()]);
+      if (pass === 19) {
+        const check = pdfDoc.loadPage(i);
+        const remaining = [...targets.keys()].some(
+          (text) => extractQuads(check.search(text, "ignore-case")).length > 0
+        );
+        check.destroy();
+        if (remaining) throw new Error("Redaction did not remove every match.");
+      }
     }
-    page.destroy();
   }
 
   const verifyTargets = Array.from(targetsToVerify);
   stripActualText(pdfDoc, verifyTargets);
   stripHiddenData(pdfDoc, scrubMetadata);
 
-  let outputDoc = pdfDoc;
-  if (rasterize) outputDoc = rasterizeDocument(pdfDoc);
+  const textBuffer = pdfDoc.saveToBuffer("garbage=deduplicate,compress,clean");
+  const textBytes = new Uint8Array(textBuffer.asUint8Array());
+  textBuffer.destroy();
+  verifyRedactedPdf(textBytes, verifyTargets);
 
-  const outBuffer = outputDoc.saveToBuffer("garbage=deduplicate,compress,clean");
-  const bytes = new Uint8Array(outBuffer.asUint8Array());
-  outBuffer.destroy();
-
-  verifyRedactedPdf(bytes, verifyTargets);
+  let bytes = textBytes;
+  if (rasterize) {
+    const outputDoc = rasterizeDocument(pdfDoc);
+    const outBuffer = outputDoc.saveToBuffer("garbage=deduplicate,compress,clean");
+    bytes = new Uint8Array(outBuffer.asUint8Array());
+    outBuffer.destroy();
+  }
   if (totalRedactions === 0) {
     warnings.push("No matches found. Review the file before sharing.");
   }

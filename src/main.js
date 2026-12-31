@@ -1,8 +1,12 @@
 import "./index.css";
 
-const worker = new Worker(new URL("./redactWorker.js", import.meta.url), {
-  type: "module",
-});
+function createWorker() {
+  return new Worker(new URL("./redactWorker.js", import.meta.url), {
+    type: "module",
+  });
+}
+
+let worker = createWorker();
 
 const fileInput = document.getElementById("pdf-input");
 const dropZone = document.getElementById("drop-zone");
@@ -25,15 +29,21 @@ let isProcessing = false;
 let nextOutputIndex = 1;
 let pendingRedaction = null;
 
-worker.addEventListener("error", (event) => {
-  if (!pendingRedaction) return;
-  const resolve = pendingRedaction;
-  pendingRedaction = null;
-  resolve({
-    ok: false,
-    error: event.message || "Redaction worker failed.",
+function watchWorker(current) {
+  current.addEventListener("error", (event) => {
+    if (!pendingRedaction) return;
+    const resolve = pendingRedaction;
+    pendingRedaction = null;
+    resolve({
+      ok: false,
+      error: event.message || "Redaction worker failed.",
+    });
+    worker = createWorker();
+    watchWorker(worker);
   });
-});
+}
+
+watchWorker(worker);
 
 function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;

@@ -6,12 +6,30 @@ function latin1(bytes) {
   return text;
 }
 
+function decodeUtf16Be(bytes, offset) {
+  let text = "";
+  for (let i = offset; i + 1 < bytes.length; i += 2) {
+    text += String.fromCharCode((bytes[i] << 8) | bytes[i + 1]);
+  }
+  return text;
+}
+
 function decodeHexStrings(text) {
   return text.replace(/<([0-9a-fA-F]{4,})>/g, (match, hex) => {
     if (hex.length % 2 !== 0) return match;
     const bytes = new Uint8Array(hex.length / 2);
     for (let i = 0; i < bytes.length; i++) {
       bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    }
+    if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+      return decodeUtf16Be(bytes, 2);
+    }
+    if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+      let decoded = "";
+      for (let i = 2; i + 1 < bytes.length; i += 2) {
+        decoded += String.fromCharCode(bytes[i] | (bytes[i + 1] << 8));
+      }
+      return decoded;
     }
     return latin1(bytes);
   });
