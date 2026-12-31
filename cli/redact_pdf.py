@@ -76,8 +76,9 @@ def _targets_for_page(page_text: str, custom_terms: list[str] | None) -> list[tu
                 continue
             seen.add(value.lower())
             targets.append((label, value))
-    for pattern in ADDRESS_PATTERNS:
-        for match in re.finditer(pattern, page_text):
+    for index, pattern in enumerate(ADDRESS_PATTERNS):
+        flags = 0 if index == len(ADDRESS_PATTERNS) - 1 else re.IGNORECASE
+        for match in re.finditer(pattern, page_text, flags=flags):
             value = match.group(0).strip()
             if not value or value.lower() in seen:
                 continue
@@ -107,12 +108,36 @@ def _strip_hidden(doc: pymupdf.Document) -> None:
             page.delete_link(link)
 
 
+def _decode_pdf_hex(raw: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        hex_text = match.group(1)
+        if len(hex_text) % 2:
+            return match.group(0)
+        data = bytes.fromhex(hex_text)
+        if data.startswith(b"\xfe\xff"):
+            return data[2:].decode("utf-16-be", "ignore")
+        if data.startswith(b"\xff\xfe"):
+            return data[2:].decode("utf-16-le", "ignore")
+        return data.decode("latin1", "ignore")
+
+    return re.sub(r"<([0-9A-Fa-f]{4,})>", replace, raw)
+
+
+def _verify_bytes(data: bytes, targets: list[str], text: str) -> None:
+    raw = _decode_pdf_hex(data.decode("latin1", "ignore")).lower()
+    haystack = raw + "\n" + text.lower()
+    for target in targets:
+        needle = target.strip().lower()
+        if needle and needle in haystack:
+            raise RuntimeError("Redaction verification failed: targeted text is still present.")
+
+
 def _verify(path: Path, targets: list[str]) -> None:
     doc = pymupdf.open(path)
-    raw = doc.tobytes(expand=255).decode("latin1", "ignore").lower()
-    text = "\n".join(page.get_text() for page in doc).lower()
+    raw = doc.tobytes(expand=255)
+    text = "\n".join(page.get_text() for page in doc)
     doc.close()
-    haystack = raw + "\n" + text
+    _verify_bytes(raw, targets, text)
     for target in targets:
         needle = target.strip().lower()
         if needle and needle in haystack:
@@ -140,11 +165,24 @@ def redact_pdf(
         counts["CUSTOM"] = 0
 
     verify_targets: list[str] = [term.strip() for term in custom_terms or [] if term.strip()]
+    doc_wide: list[tuple[str, str]] = []
 
+    page_targets: list[list[tuple[str, str]]] = []
     for page in doc:
-        page_text = _page_text(page)
-        for label, match in _targets_for_page(page_text, custom_terms):
+        found = _targets_for_page(_page_text(page), custom_terms)
+        page_targets.append(found)
+        for label, match in found:
             verify_targets.append(match)
+            if label in {"DOB", "POLICY_NUMBER"} and (label, match) not in doc_wide:
+                doc_wide.append((label, match))
+
+    for page, found in zip(doc, page_targets):
+        seen = {match.lower() for _, match in found}
+        for label, match in doc_wide:
+            if match.lower() not in seen:
+                found.append((label, match))
+                seen.add(match.lower())
+        for label, match in found:
             for rect in page.search_for(match):
                 annot_text = f"[{label}]" if show_labels else ""
                 page.add_redact_annot(
@@ -161,6 +199,13 @@ def redact_pdf(
         )
 
     _strip_hidden(doc)
+    text_bytes = doc.tobytes(garbage=4, deflate=True, clean=True)
+    text = "\n".join(page.get_text() for page in doc)
+    try:
+        _verify_bytes(text_bytes, verify_targets, text)
+    except Exception:
+        doc.close()
+        raise
 
     if rasterize:
         raster = pymupdf.open()
@@ -172,14 +217,9 @@ def redact_pdf(
         raster.save(output_path, garbage=4, deflate=True, clean=True)
         raster.close()
     else:
-        doc.save(output_path, garbage=4, deflate=True, clean=True)
+        output_path.write_bytes(text_bytes)
         doc.close()
 
-    try:
-        _verify(output_path, verify_targets)
-    except Exception:
-        output_path.unlink(missing_ok=True)
-        raise
     return counts
 
 

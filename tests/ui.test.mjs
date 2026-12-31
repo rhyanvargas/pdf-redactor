@@ -19,7 +19,8 @@ test("filenames are rendered as text and downloads use neutral names", () => {
 });
 
 test("worker failures resolve the pending file", () => {
-  assert.match(main, /worker\.addEventListener\("error"/);
+  assert.match(main, /addEventListener\("error"/);
+  assert.match(main, /createWorker\(\)/);
 });
 
 test("clear all also clears custom terms", () => {

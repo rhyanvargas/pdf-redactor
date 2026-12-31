@@ -59,22 +59,38 @@ class CliRedactionTests(unittest.TestCase):
             text = pymupdf.open(output)[0].get_text()
             self.assertNotIn("1234 N Oak Ave", text)
 
+    def test_unlabeled_policy_number_is_removed_on_later_pages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "policy.pdf"
+            output = Path(tmp) / "policy-out.pdf"
+            doc = pymupdf.open()
+            first = doc.new_page()
+            first.insert_text((50, 700), "Policy Number: AB12345")
+            second = doc.new_page()
+            second.insert_text((50, 700), "Reference AB12345")
+            doc.save(source)
+            doc.close()
+            redact_pdf.redact_pdf(source, output)
+            saved = pymupdf.open(output)
+            self.assertNotIn("AB12345", saved[0].get_text())
+            self.assertNotIn("AB12345", saved[1].get_text())
+
     def test_failed_verification_deletes_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "source.pdf"
             output = Path(tmp) / "redacted-1.pdf"
             write_pdf(source, "Contact canary@example.com")
-            original = redact_pdf._verify
+            original = redact_pdf._verify_bytes
 
-            def fail(_path, _targets):
+            def fail(_data, _targets, _text):
                 raise RuntimeError("Redaction verification failed: targeted text is still present.")
 
-            redact_pdf._verify = fail
+            redact_pdf._verify_bytes = fail
             try:
                 with self.assertRaises(RuntimeError):
                     redact_pdf.redact_pdf(source, output)
             finally:
-                redact_pdf._verify = original
+                redact_pdf._verify_bytes = original
             self.assertFalse(output.exists())
 
 
