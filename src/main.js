@@ -1,3 +1,5 @@
+import "./index.css";
+
 const worker = new Worker(new URL("./redactWorker.js", import.meta.url), {
   type: "module",
 });
@@ -20,6 +22,18 @@ const summarySection = document.getElementById("summary-section");
 
 let queue = []; // { id, file, status, totalRedactions, counts, blobUrl, outName, error }
 let isProcessing = false;
+let nextOutputIndex = 1;
+let pendingRedaction = null;
+
+worker.addEventListener("error", (event) => {
+  if (!pendingRedaction) return;
+  const resolve = pendingRedaction;
+  pendingRedaction = null;
+  resolve({
+    ok: false,
+    error: event.message || "Redaction worker failed.",
+  });
+});
 
 function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
@@ -47,7 +61,7 @@ function addFiles(fileList) {
       totalRedactions: 0,
       counts: {},
       blobUrl: null,
-      outName: file.name.replace(/\.pdf$/i, "") + "_redacted.pdf",
+      outName: `redacted-${nextOutputIndex++}.pdf`,
       error: null,
     });
   }
@@ -103,16 +117,21 @@ function renderQueue() {
             .join(", ")
         : "";
 
-    const infoHtml = `
-      <div class="min-w-0">
-        <p class="font-medium text-slate-200 truncate">${item.file.name}</p>
-        <p class="text-xs text-slate-400">
-          ${formatBytes(item.file.size)}
-          ${item.status === "Done" ? ` • ${item.totalRedactions} redacted${breakdown ? ` (${breakdown})` : ""}` : ""}
-          ${item.error ? ` • ${item.error}` : ""}
-        </p>
-      </div>
-    `;
+    const info = document.createElement("div");
+    info.className = "min-w-0";
+    const name = document.createElement("p");
+    name.className = "font-medium text-slate-200 truncate";
+    name.textContent = item.file.name;
+    const detail = document.createElement("p");
+    detail.className = "text-xs text-slate-400";
+    const parts = [formatBytes(item.file.size)];
+    if (item.status === "Done") {
+      parts.push(`${item.totalRedactions} redacted${breakdown ? ` (${breakdown})` : ""}`);
+    }
+    if (item.error) parts.push(item.error);
+    if (item.warnings?.length) parts.push(item.warnings.join(" "));
+    detail.textContent = parts.join(" • ");
+    info.append(name, detail);
 
     const actions = document.createElement("div");
     actions.className = "flex items-center gap-2 shrink-0";
@@ -154,8 +173,7 @@ function renderQueue() {
       actions.appendChild(rmBtn);
     }
 
-    li.innerHTML = infoHtml;
-    li.appendChild(actions);
+    li.append(info, actions);
     queueList.appendChild(li);
   }
 }
@@ -167,9 +185,11 @@ function redactSingleItem(item, options) {
     const handler = (event) => {
       if (event.data?.id !== item.id) return;
       worker.removeEventListener("message", handler);
+      pendingRedaction = null;
       resolve(event.data);
     };
 
+    pendingRedaction = resolve;
     worker.addEventListener("message", handler);
     worker.postMessage(
       {
@@ -197,6 +217,7 @@ redactAllBtn.addEventListener("click", async () => {
     ? customRaw.split(",").map((s) => s.trim()).filter(Boolean)
     : [];
   const scrubMetadata = document.getElementById("scrub-metadata").checked;
+  const rasterize = document.getElementById("rasterize").checked;
 
   let grandTotalRedactions = 0;
   let completedFiles = 0;
@@ -213,7 +234,7 @@ redactAllBtn.addEventListener("click", async () => {
     renderQueue();
 
     const pct = Math.round((i / queue.length) * 100);
-    progressLabel.textContent = `Processing ${i + 1} of ${queue.length}: ${item.file.name}`;
+    progressLabel.textContent = `Processing ${i + 1} of ${queue.length}`;
     progressPct.textContent = `${pct}%`;
     progressBar.style.width = `${pct}%`;
 
@@ -221,6 +242,7 @@ redactAllBtn.addEventListener("click", async () => {
       enabledPatterns,
       customTerms,
       scrubMetadata,
+      rasterize,
     });
 
     if (res.ok) {
@@ -228,6 +250,7 @@ redactAllBtn.addEventListener("click", async () => {
       item.blobUrl = URL.createObjectURL(blob);
       item.totalRedactions = res.totalRedactions;
       item.counts = res.counts;
+      item.warnings = res.warnings || [];
       item.status = "Done";
       grandTotalRedactions += res.totalRedactions;
       completedFiles++;
@@ -275,6 +298,8 @@ clearBtn.addEventListener("click", () => {
     if (item.blobUrl) URL.revokeObjectURL(item.blobUrl);
   }
   queue = [];
+  nextOutputIndex = 1;
+  document.getElementById("custom-terms").value = "";
   progressWrap.classList.add("hidden");
   renderQueue();
 });

@@ -4,7 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Local Batch PDF PII Redactor</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; worker-src 'self' blob:; img-src 'self' blob: data:; font-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"
+    />
   </head>
   <body class="bg-slate-950 text-slate-100 min-h-screen antialiased p-4 md:p-8">
     <main class="max-w-3xl mx-auto space-y-6">
@@ -88,7 +91,14 @@
             <input type="checkbox" id="scrub-metadata" class="accent-indigo-500" checked />
             <span>Scrub Metadata</span>
           </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" id="rasterize" class="accent-indigo-500" />
+            <span>Rasterize pages</span>
+          </label>
         </div>
+        <p class="text-xs text-slate-500">
+          Rasterize pages rebuilds the PDF as images. Use it when hidden text must not survive.
+        </p>
 
         <div class="pt-2">
           <label for="custom-terms" class="block text-xs font-medium text-slate-400 mb-1">
@@ -156,6 +166,6 @@
       </footer>
     </main>
 
-    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="./src/main.js"></script>
   </body>
 </html>
