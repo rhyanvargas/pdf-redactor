@@ -138,10 +138,6 @@ def _verify(path: Path, targets: list[str]) -> None:
     text = "\n".join(page.get_text() for page in doc)
     doc.close()
     _verify_bytes(raw, targets, text)
-    for target in targets:
-        needle = target.strip().lower()
-        if needle and needle in haystack:
-            raise RuntimeError("Redaction verification failed: targeted text is still present.")
 
 
 def redact_pdf(
